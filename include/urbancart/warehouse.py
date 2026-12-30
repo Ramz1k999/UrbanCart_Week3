@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from psycopg2.extras import execute_values
 
 SCHEMA_SQL = """
 CREATE SCHEMA IF NOT EXISTS urbancart;
@@ -77,20 +76,20 @@ def load_sales(conn, business_date: dt.date, batches: dict) -> None:
             cur.execute("DELETE FROM urbancart.sales_lines WHERE business_date = %s", (business_date,))
             cur.execute("DELETE FROM urbancart.rejects WHERE business_date = %s", (business_date,))
             cur.execute("DELETE FROM urbancart.load_audit WHERE business_date = %s", (business_date,))
-            execute_values(cur, """
+            cur.executemany("""
                 INSERT INTO urbancart.sales_lines
                     (business_date, store_id, receipt_id, line_no, sold_at, sku,
                      qty, unit_price, discount, amount, payment)
-                VALUES %s""", sales, page_size=1000)
-            execute_values(cur, """
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""", sales)
+            cur.executemany("""
                 INSERT INTO urbancart.rejects
                     (business_date, store_id, file_name, line_number, reason)
-                VALUES %s""", rejects, page_size=1000)
-            execute_values(cur, """
+                VALUES (%s, %s, %s, %s, %s)""", rejects)
+            cur.executemany("""
                 INSERT INTO urbancart.load_audit
                     (business_date, store_id, file_name, rows_read,
                      rows_loaded, rows_rejected, duplicates)
-                VALUES %s""", audit)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)""", audit)
         conn.commit()
     except Exception:
         conn.rollback()
