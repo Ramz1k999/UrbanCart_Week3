@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from psycopg2.extras import execute_values
 
 SCHEMA_SQL = """
 CREATE SCHEMA IF NOT EXISTS urbancart;
@@ -62,7 +63,38 @@ def create_tables(conn) -> None:
 def load_sales(conn, business_date: dt.date, batches: dict) -> None:
     """T5. Write sales_lines, rejects and load_audit for this business day. Safe to re-run;
     one transaction."""
-    raise NotImplementedError
+    sales, rejects, audit = [], [], []
+    for store_id, batch in batches.items():
+        for r in batch.rows:
+            sales.append((business_date, store_id, r["receipt_id"], r["line_no"], r["sold_at"], r["sku"],
+                          r["qty"], r["unit_price"], r["discount"], r["amount"], r["payment"]))
+        for line_number, reason in batch.rejects:
+            rejects.append((business_date, store_id, batch.file_name, line_number, reason))
+        audit.append((business_date, store_id, batch.file_name, batch.rows_read,
+                      len(batch.rows), len(batch.rejects), batch.duplicates))
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM urbancart.sales_lines WHERE business_date = %s", (business_date,))
+            cur.execute("DELETE FROM urbancart.rejects WHERE business_date = %s", (business_date,))
+            cur.execute("DELETE FROM urbancart.load_audit WHERE business_date = %s", (business_date,))
+            execute_values(cur, """
+                INSERT INTO urbancart.sales_lines
+                    (business_date, store_id, receipt_id, line_no, sold_at, sku,
+                     qty, unit_price, discount, amount, payment)
+                VALUES %s""", sales, page_size=1000)
+            execute_values(cur, """
+                INSERT INTO urbancart.rejects
+                    (business_date, store_id, file_name, line_number, reason)
+                VALUES %s""", rejects, page_size=1000)
+            execute_values(cur, """
+                INSERT INTO urbancart.load_audit
+                    (business_date, store_id, file_name, rows_read,
+                     rows_loaded, rows_rejected, duplicates)
+                VALUES %s""", audit)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
 
 
 def build_daily_summary(conn, business_date: dt.date) -> None:
